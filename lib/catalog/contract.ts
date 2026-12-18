@@ -6,8 +6,10 @@ export type MediaType = z.output<typeof mediaType>;
 export type CatalogSection = z.output<typeof section>;
 
 // Keep identifiers canonical and bounded before using them in provider paths.
-export const titleId = z.string().regex(/^(movie|tv):[1-9][0-9]{0,9}$/);
+const titleIdentifier = z.string().regex(/^(movie|tv):[1-9][0-9]{0,9}$/);
 const tvTitleId = z.string().regex(/^tv:[1-9][0-9]{0,9}$/);
+export const titleId = titleIdentifier.brand<"TitleId">();
+export type TitleId = z.output<typeof titleId>;
 const seasonNumber = z.string().regex(/^(0|[1-9][0-9]{0,9})$/);
 const episodeNumber = z.string().regex(/^[1-9][0-9]{0,9}$/);
 const language = z.string().regex(/^[a-z]{2}(-[A-Z]{2})?$/).default("en-US");
@@ -23,7 +25,11 @@ export const searchQuery = localizedQuery.extend({
   q: z.string().max(200).regex(/\S/),
   mediaType: z.enum(["movie", "tv", "all"]).default("all"),
 });
-export const episodeParams = z.strictObject({ titleId: tvTitleId, seasonNumber, episodeNumber });
+export const episodeParams = z.strictObject({
+  titleId: tvTitleId.brand<"TitleId">(),
+  seasonNumber,
+  episodeNumber,
+});
 
 export const discoverBody = localizedQuery.extend({
   mediaType,
@@ -42,7 +48,7 @@ export const batchBody = localizedQuery.extend({
 });
 
 export const catalogTitle = z.strictObject({
-  titleId,
+  titleId: titleIdentifier,
   mediaType,
   title: z.string().min(1),
   overview: z.string(),

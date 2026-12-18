@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import Ajv from "ajv/dist/2020.js";
+import addFormats from "ajv-formats";
 
 const catalog = "/api/v1/catalog";
 const credential = "simulated-tmdb-read-token";
@@ -17,10 +18,11 @@ const show = {
 };
 const page = (...results) => ({ page: 1, results, total_pages: 2, total_results: 21 });
 const requests = [];
+const ajv = addFormats(new Ajv({ strict: false }));
 let provider;
 let next;
 let origin;
-let paths;
+let spec;
 
 before(async () => {
   provider = createServer((req, res) => {
@@ -74,21 +76,29 @@ before(async () => {
       TMDB_READ_ACCESS_TOKEN: credential,
     },
   });
+  let startupError;
   let output = "";
+  next.on("error", (error) => { startupError = error; });
   next.stdout.on("data", (chunk) => { output += chunk; });
   next.stderr.on("data", (chunk) => { output += chunk; });
 
   const deadline = Date.now() + 180_000;
-  while (next.exitCode === null && Date.now() < deadline) {
+  while (!startupError && next.exitCode === null && Date.now() < deadline) {
     origin = output.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
     if (origin && output.includes("Ready in")) break;
     await delay(50);
   }
+  if (startupError) throw startupError;
   assert.ok(origin && output.includes("Ready in"), output || "Next.js produced no startup output.");
-}, { timeout: 185_000 });
+
+  // The published document is also the readiness probe for the catalog routes.
+  const res = await fetch(origin + "/api/v1/openapi.json", { signal: AbortSignal.timeout(120_000) });
+  assert.equal(res.status, 200, output);
+  spec = await res.json();
+}, { timeout: 305_000 });
 
 after(async () => {
-  if (next && next.exitCode === null && next.signalCode === null) {
+  if (next?.pid && next.exitCode === null && next.signalCode === null) {
     const exit = once(next, "exit");
     next.kill();
     await exit;
@@ -100,7 +110,7 @@ after(async () => {
 });
 
 function assertSchema(schema, data) {
-  const validate = new Ajv({ strict: false }).compile(schema);
+  const validate = ajv.compile(schema);
   assert.ok(validate(data), JSON.stringify(validate.errors));
 }
 
@@ -115,19 +125,16 @@ async function request(method, path, options = {}) {
   assert.equal(res.status, options.status ?? 200, content.slice(0, 500));
   assert.ok(!content.includes(credential));
   const data = JSON.parse(content);
-  const operation = paths[options.contractPath ?? path.split("?")[0]][method.toLowerCase()];
+  const operation = spec.paths[options.contractPath ?? path.split("?")[0]][method.toLowerCase()];
   assertSchema(operation.responses[res.status].content["application/json"].schema, data);
   return data;
 }
 
-test("publishes the v1 OpenAPI contract with single and batch title examples", async () => {
-  const res = await fetch(origin + "/api/v1/openapi.json", { signal: AbortSignal.timeout(60_000) });
-  assert.equal(res.status, 200);
-  const spec = await res.json();
+test("publishes the v1 OpenAPI contract with single and batch title examples", () => {
   assert.equal(spec.openapi, "3.1.0");
-  paths = spec.paths;
+  const { paths } = spec;
   const single = paths[catalog + "/titles/{titleId}"].get;
-  const batch = paths[catalog + "/titles/batch"].post;
+  const batch = paths[catalog + "/titles"].post;
   const singleInput = single.parameters.find((param) => param.name === "titleId");
   assertSchema(singleInput.schema, singleInput.example);
   for (const content of [
@@ -139,7 +146,7 @@ test("publishes the v1 OpenAPI contract with single and batch title examples", a
     assertSchema(content.schema, content.example);
   }
   const batchSchema = batch.requestBody.content["application/json"].schema;
-  assert.equal(new Ajv({ strict: false }).validate(batchSchema, { titleIds: ["tv:42", "tv:42"] }), false);
+  assert.equal(ajv.validate(batchSchema, { titleIds: ["tv:42", "tv:42"] }), false);
 });
 
 test("guests can browse sections and search across movie and TV titles", async () => {
@@ -186,7 +193,7 @@ test("single and batch details preserve media identity, and TV episodes can be l
   const single = await request("GET", catalog + "/titles/movie%3A42", {
     contractPath: catalog + "/titles/{titleId}",
   });
-  const batch = await request("POST", catalog + "/titles/batch", {
+  const batch = await request("POST", catalog + "/titles", {
     body: JSON.stringify({ titleIds: ["movie:42", "tv:42"] }),
   });
   assert.deepEqual(batch.data.map(({ titleId, title }) => [titleId, title]), [
@@ -216,17 +223,18 @@ test("invalid inputs fail before contacting TMDB", async () => {
     ["GET", "/search?q=a&url=https://example.invalid", undefined, "/search"],
     ["GET", "/titles/movie:0", undefined, "/titles/{titleId}"],
     ["GET", "/titles/movie:01", undefined, "/titles/{titleId}"],
+    ["GET", "/titles/batch", undefined, "/titles/{titleId}"],
     ["GET", "/titles/movie:%2F42", undefined, "/titles/{titleId}"],
     ["GET", "/titles/movie:42/seasons/1/episodes/1", undefined,
       "/titles/{titleId}/seasons/{seasonNumber}/episodes/{episodeNumber}"],
     ["POST", "/discover", JSON.stringify({ mediaType: "tv", minRating: 11 }), "/discover"],
     ["POST", "/discover", JSON.stringify({ mediaType: "movie", genreIds: ["18"] }), "/discover"],
     ["POST", "/discover", "{", "/discover"],
-    ["POST", "/titles/batch", JSON.stringify({ titleIds: [] }), "/titles/batch"],
-    ["POST", "/titles/batch", JSON.stringify({ titleIds: ["movie:42", "movie:42"] }), "/titles/batch"],
-    ["POST", "/titles/batch", JSON.stringify({ titleIds: ["movie:42", "person:42"] }), "/titles/batch"],
-    ["POST", "/titles/batch", JSON.stringify({ titleIds: Array.from({ length: 11 }, (_, i) =>
-      "tv:" + (i + 1)) }), "/titles/batch"],
+    ["POST", "/titles", JSON.stringify({ titleIds: [] }), "/titles"],
+    ["POST", "/titles", JSON.stringify({ titleIds: ["movie:42", "movie:42"] }), "/titles"],
+    ["POST", "/titles", JSON.stringify({ titleIds: ["movie:42", "person:42"] }), "/titles"],
+    ["POST", "/titles", JSON.stringify({ titleIds: Array.from({ length: 11 }, (_, i) =>
+      "tv:" + (i + 1)) }), "/titles"],
   ]) {
     const error = await request(method, catalog + suffix, {
       body, contractPath: catalog + pattern, status: 400,
@@ -253,7 +261,7 @@ test("provider failures return stable public errors and redirects are blocked", 
     assert.ok(requests.slice(before).every(({ url }) => url.pathname === "/3/movie/" + id));
   }
 
-  const batch = await request("POST", catalog + "/titles/batch", {
+  const batch = await request("POST", catalog + "/titles", {
     body: JSON.stringify({ titleIds: ["movie:42", "movie:404", "movie:502"] }),
     status: 404,
   });

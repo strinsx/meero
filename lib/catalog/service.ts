@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type {
   catalogPage, catalogTitle, CatalogSection, discoverBody, episode, episodeParams,
-  MediaType, searchQuery, sectionQuery, titleDetails,
+  MediaType, searchQuery, sectionQuery, titleDetails, TitleId,
 } from "./contract";
 import { CatalogError } from "./errors";
 import { tmdb } from "./tmdb";
@@ -116,12 +116,12 @@ export async function discover(input: z.output<typeof discoverBody>) {
   return normalizePage(await tmdb.discover(input), input.mediaType);
 }
 
-function splitTitleId(titleId: string): [MediaType, string] {
+function splitTitleId(titleId: TitleId): [MediaType, string] {
   const [kind, id] = titleId.split(":");
-  return [kind as MediaType, id];
+  return [kind === "movie" ? "movie" : "tv", id];
 }
 
-export async function getTitle(titleId: string, language: string): Promise<z.output<typeof titleDetails>> {
+export async function getTitle(titleId: TitleId, language: string): Promise<z.output<typeof titleDetails>> {
   const [kind, id] = splitTitleId(titleId);
   const body = await tmdb.title(kind, id, language);
   if (kind === "movie") {

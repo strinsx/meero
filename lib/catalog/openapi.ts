@@ -123,7 +123,7 @@ export function openApiDocument() {
           }),
         },
       },
-      "/api/v1/catalog/titles/batch": {
+      "/api/v1/catalog/titles": {
         post: {
           operationId: "getCatalogTitles",
           summary: "Look up details for up to ten distinct title identifiers",
