@@ -20,6 +20,14 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
+## Meero v1 catalog API
+
+Set `TMDB_READ_ACCESS_TOKEN` or `TMDB_KEY` in `.env.local`. The server uses the token when both are set. [TMDB application authentication](https://developer.themoviedb.org/docs/authentication-application)
+
+Open [the generated OpenAPI document](http://localhost:3000/api/v1/openapi.json) for guest catalog routes, request and response examples, and error codes.
+
+Run `npm test` for the HTTP suite. It starts Next.js and a simulated TMDB server on loopback ports and supplies its own credential and provider URL.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:
